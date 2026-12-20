@@ -1,9 +1,12 @@
-name: Weekly Regression Suite
+name: Daily Regression & Anti-Slop Suite
 
 on:
   schedule:
-    - cron: "0 5 * * 0"
+    - cron: "0 5 * * *"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   verify:
@@ -13,5 +16,34 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install
-      - run: npm run build
+      - name: Install dependencies
+        run: npm install
+      - name: Quality gate — TypeScript build
+        run: npm run build
+      - name: Quality gate — validate starter WCAG and anti-slop thresholds
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const t = JSON.parse(fs.readFileSync("templates/starter-baselines/thresholds.json", "utf8"));
+            if (typeof t.maxHorizontalOverflowPx !== "number" || t.maxHorizontalOverflowPx < 0) {
+              throw new Error("Invalid maxHorizontalOverflowPx");
+            }
+            if (typeof t.requireMainLandmark !== "boolean") {
+              throw new Error("Invalid requireMainLandmark");
+            }
+            if (typeof t.minWcagContrastRatio !== "number" || t.minWcagContrastRatio < 3.0) {
+              throw new Error("Invalid minWcagContrastRatio (must be >= 3.0)");
+            }
+            console.log("Validated starter WCAG/anti-slop thresholds:", t);
+          '
+      - name: Commit baseline/badge updates only when real diffs exist
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add templates/starter-baselines
+          if git diff --cached --quiet; then
+            echo "No real baseline/badge changes — skipping commit."
+          else
+            git commit -m "chore(baselines): refresh daily WCAG and anti-slop baselines"
+            git push
+          fi
